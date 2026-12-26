@@ -14,6 +14,7 @@ from app.api.commerce import router as commerce_router
 from app.core.config import settings
 from app.db.session import engine
 from app.mcp_server.server import mcp, mcp_app
+from app.api.chat import router as chat_router
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,9 @@ app = FastAPI(
 )
 app.include_router(auth_router)
 app.include_router(commerce_router)
+app.include_router(auth_router)
+app.include_router(commerce_router)
+app.include_router(chat_router)
 
 app.add_middleware(
     CORSMiddleware,
