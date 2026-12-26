@@ -1,16 +1,17 @@
-# React + Vite
+# Twiggy Genie frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 18, Vite, Tailwind CSS 3, Zustand and TanStack Query.
 
-Currently, two official plugins are available:
+Run `npm install` and `npm run dev` with FastAPI listening on port 8000. Run `npm run build` to verify the production bundle.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- `main.jsx`: application bootstrap and query provider.
+- `App.jsx`: authenticated session boundary.
+- `pages/Workspace.jsx`: composition and modal state.
+- `features/chat`: SSE orchestration, messages, composer and tool traces.
+- `features/commerce`: cart and order queries and UI.
+- `features/auth`: authentication and evaluation sessions.
+- `components`: shared layout and preference forms.
+- `store`: authentication state; `lib`: constants, formatting and query configuration.
+- `api.js`: HTTP and SSE transport.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Tailwind utilities handle layout, spacing and responsive behavior; the component layer retains semantic styles for existing visual details. The backend should emit `pending_kind` to distinguish alternatives from order confirmation. Conversation history remains in memory. No backend changes are included.

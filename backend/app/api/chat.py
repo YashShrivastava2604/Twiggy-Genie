@@ -47,7 +47,17 @@ async def chat(body: ChatRequest, user: User = Depends(current_user), credential
                     answer, pending = await run_turn(token, profile, state['history'][-20:], pending, body.message, emit)
                     state['pending'] = pending
                     state['history'].extend([{'role': 'user', 'content': body.message}, {'role': 'assistant', 'content': answer}])
-                    await emit('message', {'content': answer, 'awaiting_confirmation': pending is not None})
+                    pending_kind = (
+                        'alternatives'
+                        if pending and pending.get('kind') == 'alternatives'
+                        else 'confirmation' if pending else None
+                    )
+
+                    await emit('message', {
+                        'content': answer,
+                        'awaiting_confirmation': pending_kind == 'confirmation',
+                        'pending_kind': pending_kind,
+                    })
                 except Exception:
                     logger.exception('Genie turn failed')
                     await emit('error', {'message': 'Genie could not finish this request. Check your cart or latest order before retrying.'})
