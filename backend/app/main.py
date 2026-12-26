@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
+from app.api.commerce import router as commerce_router
 from app.core.config import settings
 from app.db.session import engine
 
@@ -34,6 +35,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(auth_router)
+app.include_router(commerce_router)
 
 app.add_middleware(
     CORSMiddleware,

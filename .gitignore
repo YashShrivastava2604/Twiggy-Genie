@@ -1,26 +1,24 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-
-# Environment
+# Secrets
 .env
 .env.*
 !.env.example
 
-# Node
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend
 node_modules/
 dist/
 
-# IDE
-.vscode/
-
-# Database
-*.db
-*.sqlite3
-
 # OS
+*:Zone.Identifier
 .DS_Store
-Thumbs.db
+
+# Runtime
+*.log
