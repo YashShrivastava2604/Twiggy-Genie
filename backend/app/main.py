@@ -13,6 +13,7 @@ from app.api.auth import router as auth_router
 from app.api.commerce import router as commerce_router
 from app.core.config import settings
 from app.db.session import engine
+from app.mcp_server.server import mcp, mcp_app
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +21,14 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Starting Twiggy Genie API")
+
     try:
-        yield
+        async with mcp.session_manager.run():
+            logger.info("MCP session manager started")
+            yield
     finally:
         await engine.dispose()
         logger.info("Database connections closed")
-
 
 app = FastAPI(
     title=settings.app_name,
@@ -81,3 +84,4 @@ async def readiness_check():
                 "database": "unavailable",
             },
         )
+app.mount("/", mcp_app, name="mcp")

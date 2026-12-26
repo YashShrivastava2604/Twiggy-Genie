@@ -22,5 +22,8 @@ pytest
 pytest-asyncio
 pytest-cov
 
+# Model Context Protocol
+mcp>=1.12,<2
+
 # Code quality
 ruff
