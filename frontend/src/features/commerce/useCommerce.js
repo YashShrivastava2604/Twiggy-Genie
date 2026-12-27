@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api";
+import { useOrderEvents } from "./useOrderEvents";
 export function useCommerce(token, profile) {
+  const liveTracking = useOrderEvents(token);
   const cart = useQuery({
     queryKey: ["cart", token],
     queryFn: () => api("/api/cart", token),
@@ -16,7 +18,7 @@ export function useCommerce(token, profile) {
         throw e;
       }
     },
-    refetchInterval: 3000,
+    refetchInterval: liveTracking ? 30000 : 3000,
   });
   const addresses = useQuery({
     queryKey: ["addresses", token],
@@ -25,5 +27,5 @@ export function useCommerce(token, profile) {
   const address = addresses.data?.find(
     (a) => a.is_default && a.city === profile.city,
   );
-  return { cart, order, addresses, address };
+return {cart, order, addresses, address, liveTracking};
 }

@@ -6,7 +6,9 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 
 from app.core.config import settings
+from app.guardrails.cart_policy import item_violation, merge_restrictions
 from app.guardrails.food import allowed, require_allowed
+from app.guardrails.request_policy import conflict_reply
 from app.models import (
     Address,
     Cart,
@@ -35,7 +37,7 @@ def eta(restaurant, dish, address):
     return dish.prep_minutes + max(5, ceil(km * 1.3 / 20 * 60))
 
 
-async def address_for(db, user):
+async def address_for(db, user, required=True):
     address = await db.scalar(
         select(Address)
         .where(
@@ -46,7 +48,7 @@ async def address_for(db, user):
         .order_by(Address.id)
         .limit(1)
     )
-    if not address:
+    if not address and required:
         fail("Set a delivery address first")
     return address
 
@@ -78,7 +80,7 @@ def dish_data(dish, restaurant, address):
         price=dish.price_paise / 100,
         price_paise=dish.price_paise,
         rating=dish.rating,
-        eta_minutes=eta(restaurant, dish, address),
+        eta_minutes=eta(restaurant, dish, address) if address else 0,
     )
 
 
@@ -94,7 +96,18 @@ async def search(
     min_spice=1,
     limit=20,
     restaurant_id=None,
+    diet=None,
+    exact_spice=None,
+    max_spice=None,
 ):
+    # A specific dish query incompatible with the saved profile is not a
+    # catalogue outage. Broad menu browsing remains profile-filtered.
+    if query and (
+        reason := conflict_reply(
+            {"diet": user.diet, "allergens": user.allergens}, query
+        )
+    ):
+        fail(reason)
     address = await address_for(db, user)
     stmt = (
         select(Restaurant, Dish)
@@ -113,6 +126,16 @@ async def search(
     groups = {}
     for restaurant, dish in rows:
         if not allowed(user, dish, exclude) or dish.spice_level < min_spice:
+            continue
+        if max_spice is not None and dish.spice_level > max_spice:
+            continue
+        if exact_spice is not None and dish.spice_level != exact_spice:
+            continue
+        if diet in ("veg", "jain") and dish.veg_type != "veg":
+            continue
+        if diet == "jain" and not dish.jain_friendly:
+            continue
+        if diet == "eggetarian" and dish.veg_type == "nonveg":
             continue
         if (
             query
@@ -154,7 +177,7 @@ async def snapshot(db, user, cart, validate=False):
             .order_by(Dish.id)
         )
     ).all()
-    address = await address_for(db, user) if rows else None
+    address = await address_for(db, user, required=validate) if rows else None
     items = []
     for item, dish, restaurant in rows:
         if validate:
@@ -165,13 +188,14 @@ async def snapshot(db, user, cart, validate=False):
                 or restaurant.id != cart.restaurant_id
             ):
                 fail("Restaurant unavailable")
-        items.append(
-            dict(
-                **dish_data(dish, restaurant, address),
-                quantity=item.quantity,
-                subtotal_paise=item.quantity * dish.price_paise,
-            )
+        data = dict(
+            **dish_data(dish, restaurant, address),
+            quantity=item.quantity,
+            subtotal_paise=item.quantity * dish.price_paise,
         )
+        if validate and (reason := item_violation(data, cart.restrictions)):
+            fail(reason)
+        items.append(data)
     total = sum(i["subtotal_paise"] for i in items)
     if validate and cart.budget_paise is not None and total > cart.budget_paise:
         fail("Cart exceeds explicit budget")
@@ -184,6 +208,7 @@ async def snapshot(db, user, cart, validate=False):
         total=total / 100,
         budget_paise=cart.budget_paise,
         eta_minutes=max((i["eta_minutes"] for i in items), default=0),
+        restrictions=cart.restrictions or {},
         address=dict(
             id=str(address.id),
             address=address.address,
@@ -202,7 +227,17 @@ async def view_cart(db, user):
 
 
 async def add_to_cart(
-    db, user, dish_id, quantity=1, operation="add", budget=None, expected_version=None
+    db,
+    user,
+    dish_id,
+    quantity=1,
+    operation="add",
+    budget=None,
+    expected_version=None,
+    restrictions=None,
+    replace_dish_id=None,
+    replace_spice=False,
+    replace_eta=False,
 ):
     user, cart = await lock_cart(db, user)
     if expected_version is not None and cart.version != expected_version:
@@ -211,12 +246,43 @@ async def add_to_cart(
         await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
         cart.restaurant_id = None
         cart.budget_paise = None
+        cart.restrictions = {}
     else:
         dish = await db.get(Dish, dish_id)
         if not dish:
             fail("Dish not found", 404)
         item = await db.get(CartItem, (cart.id, dish_id))
-        if operation == "remove" or operation == "set" and quantity == 0:
+        if operation == "swap":
+            if not replace_dish_id or replace_dish_id == dish_id:
+                fail("Choose a different replacement dish", 422)
+            old = await db.get(CartItem, (cart.id, replace_dish_id))
+            if old is None:
+                fail("Dish to replace is not in cart", 404)
+            require_allowed(user, dish)
+            restaurant = await db.get(Restaurant, dish.restaurant_id)
+            if not restaurant.is_open or restaurant.city != user.city:
+                fail("Replacement restaurant unavailable")
+            if cart.restaurant_id != dish.restaurant_id:
+                another = await db.scalar(
+                    select(CartItem.dish_id)
+                    .where(
+                        CartItem.cart_id == cart.id, CartItem.dish_id != replace_dish_id
+                    )
+                    .limit(1)
+                )
+                if another:
+                    fail("Cannot swap across restaurants while other items remain")
+            if not 1 <= quantity <= 100:
+                fail("Quantity must be between 1 and 100", 422)
+            await db.delete(old)
+            cart.restaurant_id = dish.restaurant_id
+            if item:
+                item.quantity += quantity
+                if item.quantity > 100:
+                    fail("Quantity must be between 1 and 100", 422)
+            else:
+                db.add(CartItem(cart_id=cart.id, dish_id=dish_id, quantity=quantity))
+        elif operation == "remove" or operation == "set" and quantity == 0:
             if item:
                 await db.delete(item)
         else:
@@ -238,16 +304,31 @@ async def add_to_cart(
                 item.quantity = qty
             else:
                 db.add(CartItem(cart_id=cart.id, dish_id=dish_id, quantity=qty))
-    if budget is not None:
+    if restrictions is not None and operation != "clear":
+        try:
+            cart.restrictions = merge_restrictions(
+                cart.restrictions, restrictions, replace_spice, replace_eta
+            )
+        except ValueError as exc:
+            fail(str(exc), 422)
+    if budget is not None and operation != "clear":
         cart.budget_paise = round(budget * 100)
     cart.version += 1
     await db.flush()
     result = await snapshot(
-        db, user, cart, validate=operation not in ("remove", "clear")
+        db,
+        user,
+        cart,
+        validate=operation not in ("remove", "clear")
+        and not (operation == "set" and quantity == 0),
     )
     if not result["items"]:
         cart.restaurant_id = None
         result["restaurant_id"] = None
+        cart.budget_paise = None
+        result["budget_paise"] = None
+        cart.restrictions = {}
+        result["restrictions"] = {}
     await db.commit()
     return result
 
@@ -336,6 +417,7 @@ async def place_order(
     await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = None
     cart.budget_paise = None
+    cart.restrictions = {}
     cart.version += 1
     await db.commit()
     return await track_order(db, user, order.id)

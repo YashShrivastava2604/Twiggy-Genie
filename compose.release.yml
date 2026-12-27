@@ -1,0 +1,77 @@
+name: twiggy-release
+x-app: &app
+  image: twiggy-backend:release
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile.backend
+  env_file: .env.production
+  environment:
+    APP_ENV: production
+    DEBUG: 'false'
+    DATABASE_URL: postgresql+asyncpg://twiggy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/twiggy_genie
+    MCP_INTERNAL_URL: http://127.0.0.1:8000/mcp
+    MCP_ALLOWED_HOSTS: ${PUBLIC_HOST:?set PUBLIC_HOST},${PUBLIC_HOST}:443
+    MCP_ALLOWED_ORIGINS: https://${PUBLIC_HOST}
+    CORS_ORIGINS: '["https://${PUBLIC_HOST}"]'
+    DATA_DIR: /data
+  volumes:
+    - ./data:/data:ro
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: twiggy_genie
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U twiggy -d twiggy_genie']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  init:
+    <<: *app
+    command: [sh, -c, 'alembic upgrade head && python -m app.db.seed']
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+  backend:
+    <<: *app
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health/ready", timeout=5)']
+      interval: 15s
+      timeout: 7s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+  worker:
+    <<: *app
+    command: [python, -m, app.workers.simulator]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST}
+    ports: ['80:80', '443:443']
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

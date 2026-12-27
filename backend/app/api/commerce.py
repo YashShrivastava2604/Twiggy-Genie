@@ -1,11 +1,17 @@
+import asyncio
+import json
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
-from app.auth.security import current_user
-from app.db.session import get_db
+from app.auth.security import bearer, current_user, decode_token, unauthorized
+from app.db.session import AsyncSessionLocal, get_db
+from app.guardrails.cart_policy import CartRestrictions
+from app.models import User
 from app.services import commerce as c
 from app.services.interaction import manual_guard
 from app.services.order_history import recent_orders
@@ -29,14 +35,21 @@ class Search(BaseModel):
     min_spice: int = Field(1, ge=1, le=5)
     limit: int = Field(20, ge=1, le=50)
     restaurant_id: str | None = None
+    diet: Literal["veg", "jain", "eggetarian", "nonveg"] | None = None
+    exact_spice: int | None = Field(None, ge=1, le=5)
+    max_spice: int | None = Field(None, ge=1, le=5)
 
 
 class Mutation(BaseModel):
     dish_id: str = ""
     quantity: int = Field(1, ge=0, le=100)
-    operation: Literal["add", "set", "remove", "clear"] = "add"
+    operation: Literal["add", "set", "remove", "clear", "swap"] = "add"
     budget: float | None = Field(None, gt=0, le=1000000)
     expected_version: int | None = Field(None, ge=0)
+    restrictions: CartRestrictions | None = None
+    replace_dish_id: str | None = None
+    replace_spice: bool = False
+    replace_eta: bool = False
 
 
 class Reorder(BaseModel):
@@ -96,6 +109,53 @@ async def history(
     db=Depends(get_db),
 ):
     return await recent_orders(db, user.id, limit, offset)
+
+
+@router.get("/orders/events")
+async def order_events(
+    request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)
+):
+    """Push latest order changes without holding an open DB transaction."""
+    if credentials is None:
+        raise unauthorized()
+    token = credentials.credentials
+    uid = decode_token(token)
+    async with AsyncSessionLocal() as db:
+        if await db.get(User, uid) is None:
+            raise unauthorized()
+
+    async def stream():
+        previous = object()
+        # Finite streams allow periodic re-authentication and proxy recovery.
+        for _ in range(100):
+            if await request.is_disconnected():
+                return
+            try:
+                decode_token(token)
+            except HTTPException:
+                return
+            async with AsyncSessionLocal() as db:
+                user = await db.get(User, uid)
+                if user is None:
+                    return
+                try:
+                    latest_order = await c.track_order(db, user)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                    latest_order = None
+            if latest_order != previous:
+                yield "event: order\ndata: " + json.dumps(latest_order) + "\n\n"
+                previous = latest_order
+            else:
+                yield ": heartbeat\n\n"
+            await asyncio.sleep(3)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/orders/{order_id}")

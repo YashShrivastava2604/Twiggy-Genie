@@ -18,6 +18,9 @@ export default function Preferences({ profile, token, close }) {
   const q = useQueryClient();
   async function save(e) {
     e.preventDefault();
+    if (p.city !== profile.city && address.trim().length < 5) { setError("Enter a new delivery address when changing city."); return; }
+    const removed = profile.allergens.filter(a => !p.allergens.includes(a));
+    if (removed.length && !window.confirm(`Remove ${removed.join(", ")} from your saved allergy restrictions? Only do this if the saved information is incorrect.`)) return;
     setBusy(true);
     setError("");
     try {
@@ -42,6 +45,7 @@ export default function Preferences({ profile, token, close }) {
   return (
     <div className="modal-card">
       <h2>Preferences & delivery</h2>
+      <p className="mb-2 text-xs text-stone-500">Saved diet and allergy restrictions apply to every order, including external AI assistants. Genie cannot change them in chat.</p>
       <form onSubmit={save}>
         <PrefFields
           value={p}
@@ -93,10 +97,7 @@ export default function Preferences({ profile, token, close }) {
           </>
         )}
         {error && <p className="error">{error}</p>}
-        <button
-          disabled={busy}
-          className="primary wide bg-[#235c3b] text-white hover:bg-[#19482d] w-full"
-        >
+        <button disabled={busy} className="primary wide bg-[#235c3b] text-white hover:bg-[#19482d] w-full">
           Save preferences
         </button>
       </form>

@@ -92,7 +92,7 @@ class Dish(Base):
     rating: Mapped[float] = mapped_column(Float)
     __table_args__ = (
         CheckConstraint("veg_type IN ('veg','egg','nonveg')", name="veg_type"),
-        CheckConstraint("spice_level BETWEEN 0 AND 5", name="spice"),
+        CheckConstraint("spice_level BETWEEN 1 AND 5", name="spice"),
         CheckConstraint("price_paise > 0 AND prep_minutes > 0", name="price_prep"),
         CheckConstraint("rating BETWEEN 0 AND 5", name="rating"),
     )
@@ -107,6 +107,7 @@ class Cart(Base):
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
     version: Mapped[int] = mapped_column(Integer, default=0)
     budget_paise: Mapped[int | None] = mapped_column(Integer)
+    restrictions: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

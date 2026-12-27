@@ -1,3 +1,4 @@
+import VoiceInput from "./VoiceInput";
 import { CheckCircle2, LoaderCircle, Send } from "lucide-react";
 export default function Composer({address,addresses,busy,setModal,notice,last,send,input,setInput,reviewOrder,dismissApproval}) { return (
         <div className="composer bg-[#f7f6f2] px-[clamp(15px,4vw,52px)] pb-4 pt-3">
@@ -53,6 +54,7 @@ export default function Composer({address,addresses,busy,setModal,notice,last,se
               {busy ? <LoaderCircle className="spin animate-spin" /> : <Send size={20} />}
             </button>
           </form>
+          <VoiceInput busy={busy} onTranscript={text => setInput(previous => previous ? `${previous} ${text}` : text)} />
           <small>
             Genie never places an order without your confirmation. · Simulated
             delivery

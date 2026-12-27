@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from app.agent.genie import approval, run_turn
 from app.auth.security import bearer, current_user
+from app.core.limits import client_key, enforce
 from app.db.session import AsyncSessionLocal
 from app.models import Cart, User
 from app.models.conversation import Conversation
@@ -113,16 +114,13 @@ async def dismiss(cid: UUID, user: User = Depends(current_user)):
 @router.post("")
 async def chat(
     body: ChatRequest,
+    request: Request,
     user: User = Depends(current_user),
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
 ):
     uid, cid = user.id, body.conversation_id or uuid4()
-    profile = {
-        "diet": user.diet,
-        "allergens": user.allergens,
-        "city": user.city,
-        "budget": user.budget_paise / 100,
-    }
+    enforce("chat-user:" + str(uid), 20)
+    enforce("chat-ip:" + client_key(request), 90)
     token = credentials.credentials
     async with AsyncSessionLocal() as db:
         if body.conversation_id:
@@ -184,8 +182,15 @@ async def chat(
                             None,
                         )
                     else:
+                        current = await db.get(User, uid, populate_existing=True)
+                        current_profile = {
+                            "diet": current.diet,
+                            "allergens": current.allergens,
+                            "city": current.city,
+                            "budget": current.budget_paise / 100,
+                        }
                         context = {
-                            **profile,
+                            **current_profile,
                             "recent_orders": await recent_orders(db, uid, limit=20),
                             "cart_version": cart.version if cart else None,
                             "local_time": datetime.now(

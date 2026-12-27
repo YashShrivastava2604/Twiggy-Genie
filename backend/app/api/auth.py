@@ -8,9 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.security import current_user, issue_token, password_hasher, unauthorized
+from app.core.limits import auth_limit, eval_limit
 from app.db.session import get_db
 from app.models import Address, Cart, User
 from app.schemas.auth import AddressInput, Login, Preferences, Signup
+from app.services.interaction import manual_guard
 
 router = APIRouter(prefix="/api", tags=["Identity"])
 CENTERS = {
@@ -81,14 +83,14 @@ async def create_user(db, preferences, email, name, password_hash, is_eval=False
     return user
 
 
-@router.post("/auth/signup", status_code=201)
+@router.post("/auth/signup", status_code=201, dependencies=[Depends(auth_limit)])
 async def signup(body: Signup, db: AsyncSession = Depends(get_db)):
     hashed = await run_in_threadpool(password_hasher.hash, body.password)
     user = await create_user(db, body, str(body.email).lower(), body.name, hashed)
     return token_response(user)
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", dependencies=[Depends(auth_limit)])
 async def login(body: Login, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.email == str(body.email).lower()))
     valid = await run_in_threadpool(
@@ -101,7 +103,7 @@ async def login(body: Login, db: AsyncSession = Depends(get_db)):
     return token_response(user)
 
 
-@router.post("/eval/token")
+@router.post("/eval/token", dependencies=[Depends(eval_limit)])
 async def eval_token(body: Preferences, db: AsyncSession = Depends(get_db)):
     user = await create_user(
         db, body, f"{uuid4()}@eval.invalid", "Evaluation user", DUMMY_HASH, is_eval=True
@@ -114,7 +116,12 @@ async def me(user: User = Depends(current_user)):
     return profile(user)
 
 
-@router.put("/auth/preferences")
+async def profile_write_guard(user: User = Depends(current_user)):
+    async with manual_guard(user.id):
+        yield
+
+
+@router.put("/auth/preferences", dependencies=[Depends(profile_write_guard)])
 async def preferences(
     body: Preferences,
     user: User = Depends(current_user),
@@ -149,7 +156,7 @@ async def addresses(
     return [address_data(row) for row in rows]
 
 
-@router.post("/addresses", status_code=201)
+@router.post("/addresses", status_code=201, dependencies=[Depends(profile_write_guard)])
 async def add_address(
     body: AddressInput,
     user: User = Depends(current_user),
