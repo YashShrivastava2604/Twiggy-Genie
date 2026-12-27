@@ -1,0 +1,46 @@
+FINAL CHECKS (27 December 2026)
+
+1. Copy README.md, ARCHITECTURE.md and .env.example into your local repo root.
+   Do NOT overwrite .env. No application code is changed.
+
+2. Verify the public demo login: create/register the account documented in README
+   through the live frontend (or choose a fresh test account); save a simulated
+   Bengaluru address. Log out and log back in. Do not use a personal password.
+
+3. In a fresh incognito window, open the live frontend; check signup/login,
+   catalogue, chat, cart, preview, confirmation and order progression.
+   Open https://twiggy-genie-api-4xxj.onrender.com/health/ready first if cold.
+   This browser test must be performed by the developer.
+
+4. Repository metadata checked via GitHub: public, created
+   2026-12-22 14:50:44 UTC (20:20:44 IST). Compare with the actual brief unlock
+   time; the unlock timestamp was not supplied. Main currently has nine commits.
+
+5. Scan every reachable Git ref and all current tracked/staged/untracked files.
+   Run from the local repo root (Docker must be running):
+
+   git fetch --all --tags
+   git status --short
+   git ls-files | grep -E '(^|/)\.env($|\.)|\.(pem|p12|pfx|key)$' || true
+   docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:latest git --redact --log-opts="--all --full-history" /repo
+
+   The .env.example template is intentionally tracked. Never commit real .env
+   files, private credentials or tokens. The history scan must finish with no
+   leaks. If a real secret is flagged, rotate/revoke it immediately, then remove
+   it from history with git-filter-repo and coordinate any required force-push.
+   Do not merely delete the current file; do not publish scanner findings.
+   Public test credentials and local-only example passwords are intentional
+   non-production values; review any such finding manually.
+   GitHub connector has read-only permissions; full history scan not completed
+   here (the local runtime cannot clone GitHub). No claim of a clean history yet.
+
+6. Commit documentation only:
+   git add README.md ARCHITECTURE.md .env.example
+   git diff --cached --stat
+   git commit -m "docs: finalize competition submission and live MCP instructions"
+   git push origin main
+
+7. Confirm GitHub renders README and architecture, re-open both public URLs in
+   incognito, and submit the links. Production MCP adversarial tests passed all
+   five groups in the developer's terminal. The committed 40-case report has
+   36/40 mechanical passes, not a verified semantic success score.
