@@ -2,18 +2,18 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-Diet = Literal['veg', 'jain', 'eggetarian', 'nonveg']
-City = Literal['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune']
-Allergen = Literal['dairy', 'gluten', 'soy', 'peanut', 'tree_nut', 'egg', 'shellfish']
+Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
+City = Literal["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"]
+Allergen = Literal["dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"]
 
 
 class Preferences(BaseModel):
-    diet: Diet = 'nonveg'
+    diet: Diet = "nonveg"
     allergens: list[Allergen] = Field(default_factory=list, max_length=7)
     city: City
     budget: int = Field(default=500, gt=0, le=1000000)
 
-    @field_validator('allergens')
+    @field_validator("allergens")
     @classmethod
     def unique_allergens(cls, value):
         return sorted(set(value))

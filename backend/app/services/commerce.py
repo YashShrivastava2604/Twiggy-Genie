@@ -67,19 +67,19 @@ async def lock_cart(db, user):
 
 
 def dish_data(dish, restaurant, address):
-    return {
-        "id": dish.id,
-        "restaurant_id": restaurant.id,
-        "name": dish.name,
-        "veg_type": dish.veg_type,
-        "jain_friendly": dish.jain_friendly,
-        "allergens": dish.allergens,
-        "spice_level": dish.spice_level,
-        "price": dish.price_paise / 100,
-        "price_paise": dish.price_paise,
-        "rating": dish.rating,
-        "eta_minutes": eta(restaurant, dish, address),
-    }
+    return dict(
+        id=dish.id,
+        restaurant_id=restaurant.id,
+        name=dish.name,
+        veg_type=dish.veg_type,
+        jain_friendly=dish.jain_friendly,
+        allergens=dish.allergens,
+        spice_level=dish.spice_level,
+        price=dish.price_paise / 100,
+        price_paise=dish.price_paise,
+        rating=dish.rating,
+        eta_minutes=eta(restaurant, dish, address),
+    )
 
 
 async def search(
@@ -117,7 +117,9 @@ async def search(
         if (
             query
             and query.casefold()
-            not in (f"{restaurant.name} {restaurant.cuisine} {dish.name}").casefold()
+            not in (
+                " ".join((restaurant.name, restaurant.cuisine, dish.name))
+            ).casefold()
         ):
             continue
         data = dish_data(dish, restaurant, address)
@@ -127,14 +129,14 @@ async def search(
             continue
         group = groups.setdefault(
             restaurant.id,
-            {
-                "id": restaurant.id,
-                "name": restaurant.name,
-                "cuisine": restaurant.cuisine,
-                "rating": restaurant.rating,
-                "city": restaurant.city,
-                "dishes": [],
-            },
+            dict(
+                id=restaurant.id,
+                name=restaurant.name,
+                cuisine=restaurant.cuisine,
+                rating=restaurant.rating,
+                city=restaurant.city,
+                dishes=[],
+            ),
         )
         group["dishes"].append(data)
     for group in groups.values():
@@ -173,25 +175,25 @@ async def snapshot(db, user, cart, validate=False):
     total = sum(i["subtotal_paise"] for i in items)
     if validate and cart.budget_paise is not None and total > cart.budget_paise:
         fail("Cart exceeds explicit budget")
-    return {
-        "cart_id": str(cart.id),
-        "version": cart.version,
-        "restaurant_id": cart.restaurant_id,
-        "items": items,
-        "total_paise": total,
-        "total": total / 100,
-        "budget_paise": cart.budget_paise,
-        "eta_minutes": max((i["eta_minutes"] for i in items), default=0),
-        "address": {
-            "id": str(address.id),
-            "address": address.address,
-            "city": address.city,
-            "lat": address.lat,
-            "lng": address.lng,
-        }
+    return dict(
+        cart_id=str(cart.id),
+        version=cart.version,
+        restaurant_id=cart.restaurant_id,
+        items=items,
+        total_paise=total,
+        total=total / 100,
+        budget_paise=cart.budget_paise,
+        eta_minutes=max((i["eta_minutes"] for i in items), default=0),
+        address=dict(
+            id=str(address.id),
+            address=address.address,
+            city=address.city,
+            lat=address.lat,
+            lng=address.lng,
+        )
         if address
         else None,
-    }
+    )
 
 
 async def view_cart(db, user):
@@ -199,8 +201,12 @@ async def view_cart(db, user):
     return await snapshot(db, user, cart)
 
 
-async def add_to_cart(db, user, dish_id, quantity=1, operation="add", budget=None):
+async def add_to_cart(
+    db, user, dish_id, quantity=1, operation="add", budget=None, expected_version=None
+):
     user, cart = await lock_cart(db, user)
+    if expected_version is not None and cart.version != expected_version:
+        fail("Cart changed. Refresh and try again.")
     if operation == "clear":
         await db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
         cart.restaurant_id = None
@@ -246,8 +252,10 @@ async def add_to_cart(db, user, dish_id, quantity=1, operation="add", budget=Non
     return result
 
 
-async def preview_order(db, user):
+async def preview_order(db, user, expected_version=None):
     user, cart = await lock_cart(db, user)
+    if expected_version is not None and cart.version != expected_version:
+        fail("Cart changed. Refresh and review again.")
     data = await snapshot(db, user, cart, True)
     if not data["items"]:
         fail("Cart is empty")
@@ -347,15 +355,13 @@ async def track_order(db, user, order_id=None):
             .order_by(OrderStatusEvent.created_at)
         )
     ).all()
-    return {
-        "order_id": str(order.id),
-        "status": order.status,
-        "total": order.total_paise / 100,
-        "eta_minutes": order.eta_minutes,
-        "events": [
-            {"status": e.status, "at": e.created_at.isoformat()} for e in events
-        ],
-    }
+    return dict(
+        order_id=str(order.id),
+        status=order.status,
+        total=order.total_paise / 100,
+        eta_minutes=order.eta_minutes,
+        events=[dict(status=e.status, at=e.created_at.isoformat()) for e in events],
+    )
 
 
 async def cancel_order(db, user, order_id: UUID):
@@ -372,3 +378,48 @@ async def cancel_order(db, user, order_id: UUID):
     db.add(OrderStatusEvent(order_id=order.id, status="CANCELLED"))
     await db.commit()
     return await track_order(db, user, order_id)
+
+
+async def reorder_to_cart(db, user, order_id: UUID, expected_version: int):
+    """Copy an owned historical order into an empty cart, using today's catalogue.
+
+    No old prices or confirmation IDs are reused. Entire write is transactional.
+    """
+    user, cart = await lock_cart(db, user)
+    if cart.version != expected_version:
+        fail("Cart changed. Refresh and try again.")
+    order = await db.scalar(
+        select(Order).where(Order.id == order_id, Order.user_id == user.id)
+    )
+    if order is None:
+        fail("Order not found", 404)
+    if await db.scalar(
+        select(CartItem.dish_id).where(CartItem.cart_id == cart.id).limit(1)
+    ):
+        fail("Clear the existing cart before reordering.")
+    restaurant = await db.get(Restaurant, order.restaurant_id)
+    if not restaurant or not restaurant.is_open or restaurant.city != user.city:
+        fail("Previous restaurant is unavailable in your current city")
+    items = (
+        await db.scalars(select(OrderItem).where(OrderItem.order_id == order.id))
+    ).all()
+    if not items:
+        fail("No items in that order")
+    # Validate all historical items before writing anything.
+    for item in items:
+        dish = await db.get(Dish, item.dish_id)
+        if (
+            not dish
+            or dish.restaurant_id != restaurant.id
+            or not 1 <= item.quantity <= 100
+        ):
+            fail("A previous item is no longer available")
+        require_allowed(user, dish)
+    cart.restaurant_id = restaurant.id
+    for item in items:
+        db.add(CartItem(cart_id=cart.id, dish_id=item.dish_id, quantity=item.quantity))
+    cart.version += 1
+    await db.flush()
+    result = await snapshot(db, user, cart, validate=True)
+    await db.commit()
+    return result

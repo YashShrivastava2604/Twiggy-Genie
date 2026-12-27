@@ -5,6 +5,8 @@ import {
   FlaskConical,
   Settings,
   LogOut,
+  Trash2,
+  Pencil,
 } from "lucide-react";
 export default function Sidebar({
   side,
@@ -17,6 +19,8 @@ export default function Sidebar({
   setModal,
   profile,
   signOut,
+  removeThread,
+  renameThread,
 }) {
   return (
     <aside className={"sidebar " + (side ? "open" : "")}>
@@ -34,18 +38,41 @@ export default function Sidebar({
       <div className="caption history-label">CONVERSATIONS</div>
       <div className="history flex-1 overflow-auto">
         {threads.map((t) => (
-          <button
-            key={t.key}
-            disabled={busy}
-            className={active === t.key ? "active" : ""}
-            onClick={() => {
-              setActive(t.key);
-              setSide(false);
-            }}
-          >
-            <MessageSquare size={16} />
-            <span>{t.title}</span>
-          </button>
+          <div key={t.key} className="group flex items-center gap-0.5">
+            <button
+              disabled={busy}
+              className={`min-w-0 flex-1 ${active === t.key ? "active" : ""}`}
+              onClick={() => {
+                setActive(t.key);
+                setSide(false);
+              }}
+            >
+              <MessageSquare size={16} />
+              <span>{t.title}</span>
+            </button>
+            <button
+              type="button"
+              style={{ width: "auto" }}
+              className="!p-1.5 text-stone-500 hover:text-green-800"
+              aria-label={`Rename ${t.title}`}
+              title="Rename"
+              disabled={busy}
+              onClick={() => renameThread(t)}
+            >
+              <Pencil size={14} />
+            </button>
+            <button
+              type="button"
+              style={{ width: "auto" }}
+              className="!p-1.5 text-stone-500 hover:text-red-700"
+              aria-label={`Delete ${t.title}`}
+              title="Delete"
+              disabled={busy}
+              onClick={() => removeThread(t)}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
         ))}
       </div>
       <div className="sidebar-bottom grid gap-1">

@@ -1,8 +1,8 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { streamChat } from "../../api";
+import { api, streamChat } from "../../api";
 export function useChat(token) {
-  const q = useQueryClient();
+ const q = useQueryClient();
   const [threads, setThreads] = useState([
       {
         key: crypto.randomUUID(),
@@ -16,9 +16,54 @@ export function useChat(token) {
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
   const lock = useRef(false);
-  const thread = threads.find((t) => t.key === active);
-  function fresh() {
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    api('/api/chat/conversations', token).then(rows => {
+      if (!alive || !rows.length) return;
+      setThreads(rows); setActive(rows[0].key);
+    }).catch(e => { if (alive) setNotice('Could not load history: ' + e.message); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [token]);
+  async function removeThread(t) {
+    if (lock.current || !window.confirm('Delete this conversation? Your cart and orders will not be deleted.')) return;
+    lock.current = true; setBusy(true);
+    try {
+      if (t.cid) await api('/api/chat/conversations/' + t.cid, token, undefined, 'DELETE');
+      const remaining = threads.filter(x => x.key !== t.key);
+      if (!remaining.length) remaining.push({key: crypto.randomUUID(), cid:null, title:'New conversation', messages:[]});
+      setThreads(remaining);
+      if (active === t.key) setActive(remaining[0].key);
+    } catch(e) { setNotice(e.message); } finally { lock.current=false; setBusy(false); }
+  }
+  async function renameThread(t) {
     if (lock.current) return;
+    const title = window.prompt('Conversation name', t.title)?.trim().slice(0,120);
+    if (!title) return;
+    lock.current=true; setBusy(true);
+    try {
+      if(t.cid) await api('/api/chat/conversations/' + t.cid, token, {title}, 'PATCH');
+      patch(t.key, x => ({...x,title}));
+    } catch(e) {setNotice(e.message);} finally {lock.current=false;setBusy(false);}
+  }
+  const thread = threads.find((t) => t.key === active);
+  function invalidateApproval() {
+    setThreads(ts => ts.map(t => ({ ...t, messages: t.messages.map(m => ({ ...m, pending: null })) })));
+  }
+  async function dismissApproval() {
+    if (lock.current || !thread?.cid) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await api(`/api/chat/conversations/${thread.cid}/dismiss`, token, undefined, "POST");
+      patch(active, t => ({ ...t, messages: t.messages.map(m => ({ ...m, pending: null })) }));
+      setNotice("Order not placed. Your cart is unchanged.");
+    } catch (err) { setNotice(err.message); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  function fresh() {
+    if (lock.current || loading) return;
     const key = crypto.randomUUID();
     setThreads((t) => [
       { key, cid: null, title: "New conversation", messages: [] },
@@ -26,13 +71,14 @@ export function useChat(token) {
     ]);
     setActive(key);
     setInput("");
+
   }
   function patch(key, fn) {
     setThreads((ts) => ts.map((t) => (t.key === key ? fn(t) : t)));
   }
   async function send(text) {
     text = text.trim();
-    if (!text || lock.current) return;
+    if (!text || lock.current || loading) return;
     lock.current = true;
     setBusy(true);
     setInput("");
@@ -84,14 +130,17 @@ export function useChat(token) {
             });
             q.invalidateQueries({ queryKey: ["cart", token] });
             q.invalidateQueries({ queryKey: ["order", token] });
+            q.invalidateQueries({ queryKey: ["orders", token] });
           }
           if (event === "message")
             update((m) => ({
               ...m,
               content: data.content,
               pending:
-                data.pending_kind ??
-                (data.awaiting_confirmation ? "confirmation" : null),
+                data.pending_kind ?? (data.awaiting_confirmation ? "confirmation" : null),
+              pending_cart_id: data.pending_cart_id,
+              pending_cart_version: data.pending_cart_version,
+              pending_expires_at: data.pending_expires_at,
             }));
           if (event === "error")
             update((m) => ({ ...m, content: data.message, error: true }));
@@ -104,25 +153,9 @@ export function useChat(token) {
       setBusy(false);
       q.invalidateQueries({ queryKey: ["cart", token] });
       q.invalidateQueries({ queryKey: ["order", token] });
+            q.invalidateQueries({ queryKey: ["orders", token] });
     }
   }
 
-  return {
-    threads,
-    active,
-    setActive,
-    thread,
-    input,
-    setInput,
-    busy,
-    notice,
-    setNotice,
-    fresh,
-    send,
-    invalidateApproval: () =>
-      patch(active, (t) => ({
-        ...t,
-        messages: t.messages.map((m) => ({ ...m, pending: null })),
-      })),
-  };
+return {removeThread, renameThread, loading, threads, active, setActive, thread, input, setInput, busy: busy || loading, notice, setNotice, fresh, send, invalidateApproval, dismissApproval};
 }

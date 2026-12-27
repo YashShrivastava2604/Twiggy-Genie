@@ -1,4 +1,3 @@
-
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -10,11 +9,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
 from app.api.commerce import router as commerce_router
 from app.core.config import settings
 from app.db.session import engine
 from app.mcp_server.server import mcp, mcp_app
-from app.api.chat import router as chat_router
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +29,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await engine.dispose()
         logger.info("Database connections closed")
+
 
 app = FastAPI(
     title=settings.app_name,
@@ -88,4 +88,6 @@ async def readiness_check():
                 "database": "unavailable",
             },
         )
+
+
 app.mount("/", mcp_app, name="mcp")

@@ -15,17 +15,17 @@ def test_token_roundtrip():
 
 def test_invalid_token():
     with pytest.raises(HTTPException) as exc:
-        decode_token('invalid')
+        decode_token("invalid")
     assert exc.value.status_code == 401
 
 
 def test_password():
-    hashed = password_hasher.hash('test-password')
-    assert password_hasher.verify('test-password', hashed)
-    assert not password_hasher.verify('wrong-password', hashed)
+    hashed = password_hasher.hash("test-password")
+    assert password_hasher.verify("test-password", hashed)
+    assert not password_hasher.verify("wrong-password", hashed)
 
 
 def test_preferences_validation():
     with pytest.raises(ValidationError):
-        Preferences(city='Pune', allergens=['unknown'])
-    assert Preferences(city='Pune', allergens=['egg', 'egg']).allergens == ['egg']
+        Preferences(city="Pune", allergens=["unknown"])
+    assert Preferences(city="Pune", allergens=["egg", "egg"]).allergens == ["egg"]

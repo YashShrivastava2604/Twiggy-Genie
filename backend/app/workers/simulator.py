@@ -63,9 +63,7 @@ async def tick():
                 )
             )
 
-            transitions.append(
-                (order.id, old_status, new_status)
-            )
+            transitions.append((order.id, old_status, new_status))
 
         await db.commit()
 

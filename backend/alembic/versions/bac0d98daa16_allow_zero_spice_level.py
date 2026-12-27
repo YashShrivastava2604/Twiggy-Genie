@@ -5,13 +5,14 @@ Revises: 0001
 Create Date: 2026-12-26 15:48:12.344724
 
 """
+
 from collections.abc import Sequence
 
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = 'bac0d98daa16'
-down_revision: str | Sequence[str] | None = '0001'
+revision: str = "bac0d98daa16"
+down_revision: str | Sequence[str] | None = "0001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
